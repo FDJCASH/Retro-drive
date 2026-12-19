@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>VORTEX-FSD V14 — Conduite Autonome Stable & Rupteurs Max</title>
+  <title>VORTEX-FSD V15 — Physique, RPM, Météo & Rupteurs</title>
   <style>
     :root {
       --accent: #00e5ff;
@@ -30,6 +30,13 @@
       background: var(--accent);
       box-shadow: 0 0 18px var(--accent), 0 0 38px var(--accent);
       z-index: 15; transition: background 0.15s, box-shadow 0.15s;
+    }
+
+    #exhaustFlashOverlay {
+      position: fixed; inset: 0; pointer-events: none; z-index: 12;
+      opacity: 0;
+      background: radial-gradient(circle at 50% 82%, rgba(255, 130, 20, 0.26), rgba(255, 42, 85, 0.08) 45%, transparent 75%);
+      transition: opacity 0.06s linear;
     }
 
     .top-bar {
@@ -73,7 +80,7 @@
 
     .menu-wrap { position: relative; }
     .dropdown-menu {
-      position: absolute; top: 32px; right: 0; width: 268px;
+      position: absolute; top: 32px; right: 0; width: 274px;
       background: rgba(8, 16, 28, 0.96); backdrop-filter: blur(14px);
       border: 1px solid var(--border); border-radius: 14px; padding: 10px;
       display: none; flex-direction: column; gap: 7px;
@@ -115,7 +122,7 @@
       position: fixed;
       bottom: max(5px, env(safe-area-inset-bottom));
       left: 50%; transform: translateX(-50%);
-      width: min(410px, 52vw);
+      width: min(415px, 52vw);
       background: rgba(10, 14, 22, 0.93);
       border: 1.5px solid rgba(255, 255, 255, 0.2);
       border-radius: 13px;
@@ -222,6 +229,7 @@
 <body>
 
   <div id="ledStrip"></div>
+  <div id="exhaustFlashOverlay"></div>
   <canvas id="gameCanvas"></canvas>
 
   <div id="portraitTip">↻ TOURNEZ L'ÉCRAN EN PAYSAGE POUR L'HABITACLE COMPLET</div>
@@ -253,6 +261,7 @@
         <button id="btnMenu" class="btn-top">⚙ RÉGLAGES</button>
         <div id="dropdownMenu" class="dropdown-menu">
           <div class="menu-row"><span>MOTORISATION</span><button id="btnMenuPowertrain" class="btn-top">⚡ ÉLECTRIQUE</button></div>
+          <div class="menu-row"><span>MÉTÉO</span><button id="btnWeatherCycle" class="btn-top">CLAIR</button></div>
           <div class="menu-row"><span>PROPULSION</span><button id="btnModeCycle" class="btn-top active">CONFORT</button></div>
           <div class="menu-row"><span>STYLE AUTO</span><button id="btnStyleCycle" class="btn-top">CHILL</button></div>
           <div class="menu-row"><span>DISTANCE</span><button id="btnDistCycle" class="btn-top">SERRÉ</button></div>
@@ -279,7 +288,7 @@
       </div>
       <div id="tabClock">02:02</div>
       <div>
-        <span id="battVal">100%</span> • <span id="tempVal">32°C</span> • <span id="kmVal">0.0 km</span>
+        <span id="rpmVal">0 RPM</span> • <span id="battVal">100%</span> • <span id="tempVal">32°C</span> • <span id="kmVal">0.0 km</span>
       </div>
     </div>
 
@@ -358,6 +367,11 @@
       { name: "JOUR",       sky: 0x4c78a8, fog: 0x3a5d82, ambInt: 1.45, dirInt: 1.5 }
     ];
 
+    const WEATHER_MODES = [
+      { name: "CLAIR", gripMult: 1.00, fogMult: 1.00, brakeMult: 1.00 },
+      { name: "PLUIE", gripMult: 0.78, fogMult: 1.35, brakeMult: 0.76 }
+    ];
+
     const DESTINATIONS = [
       { name: "NÉON CITÉ",        skyHorizon: 0x16294d, fog: 0x0e1a36, road: 0x111a2c, ground: 0x080f1e, hill: 0x0f1d36, neon: 0x00e5ff, tree: 0x0d3b4c, particle: 0x00e5ff, wind: 0.0, grip: 1.0  },
       { name: "DÉSERTS DE SEL",   skyHorizon: 0xd98a5f, fog: 0x6b5663, road: 0x263242, ground: 0x3b3540, hill: 0x5c4749, neon: 0x38bdf8, tree: 0x3b5949, particle: 0xfbbf24, wind: 1.5, grip: 0.88 },
@@ -374,14 +388,14 @@
     const state = {
       engineOn: false, autoNav: false, sentinel: true, autoParkActive: false,
       parkBrake: false, hazardOn: false, highBeam: false,
-      thermalMode: false,
+      thermalMode: false, weatherIdx: 0,
       modeIdx: 1, styleIdx: 0, distLvlIdx: 1, destIdx: 0, timePhaseIdx: 0,
       distToStation: 0.6, stationZ: -175, stationVisible: false, charging: false, lowBattAlertShown: false,
       distToExit: 0.75, exitZ: -195, exitVisible: false, exitLeftDest: 1, exitRightDest: 3,
       rampActiveDir: 0, rampProgress: 0, totalKm: 0, overtakes: 0,
 
-      speed: 0, vx: 0, x: LANES[1], targetLane: 1, gear: 1,
-      roll: 0, steerVis: 0, slipstreamShake: 0, temp: 32, battery: 100, cryoCooldown: 0,
+      speed: 0, vx: 0, x: LANES[1], targetLane: 1, gear: 1, rpm: 0,
+      roll: 0, pitchCam: 0, steerVis: 0, slipstreamShake: 0, temp: 32, battery: 100, cryoCooldown: 0,
       prevGas: false, backfireCooldown: 0, backfireFlash: 0,
       inputGas: false, inputBrake: false, inputLeft: false, inputRight: false, inputBoost: false,
       apReason: "MANUEL — PRÊT", apColor: "#00e5ff",
@@ -492,8 +506,8 @@
       }
 
       setTimeout(() => {
-        state.backfireFlash = Math.min(1, 0.85 * intensity);
-        state.slipstreamShake = Math.max(state.slipstreamShake, 0.042 * intensity);
+        state.backfireFlash = Math.min(1, 0.9 * intensity);
+        state.slipstreamShake = Math.max(state.slipstreamShake, 0.045 * intensity);
         buzz(Math.round(35 * intensity));
       }, delaySec * 1000);
     }
@@ -502,7 +516,8 @@
       if (!audioCtx || !state.thermalMode) return;
       for (let i = 0; i < burstCount; i++) {
         const decay = 1 - i * 0.14;
-        playSingleBackfire(intensity * Math.max(0.65, decay), i * 0.075);
+        const jitter = (Math.random() - 0.5) * 0.015;
+        playSingleBackfire(intensity * Math.max(0.65, decay), Math.max(0, i * 0.075 + jitter));
       }
     }
 
@@ -708,6 +723,22 @@
     const ambientParticles = new THREE.Points(particleGeo, particleMat);
     scene.add(ambientParticles);
 
+    const rainGeo = new THREE.BufferGeometry();
+    const rainCount = 260;
+    const rainPositions = new Float32Array(rainCount * 3);
+    for (let i = 0; i < rainCount; i++) {
+      rainPositions[i * 3] = (Math.random() - 0.5) * 32;
+      rainPositions[i * 3 + 1] = Math.random() * 14;
+      rainPositions[i * 3 + 2] = -Math.random() * 90;
+    }
+    rainGeo.setAttribute("position", new THREE.BufferAttribute(rainPositions, 3));
+    const rainPoints = new THREE.Points(
+      rainGeo,
+      new THREE.PointsMaterial({ color: 0x9bdcff, size: 0.18, transparent: true, opacity: 0.55 })
+    );
+    rainPoints.visible = false;
+    scene.add(rainPoints);
+
     function makeSignTexture(title, sub, color) {
       const c = document.createElement("canvas"); c.width = 256; c.height = 96;
       const ctx = c.getContext("2d");
@@ -911,6 +942,7 @@
       document.getElementById("btnDestCycle").textContent = d.name;
       document.getElementById("btnTimeCycle").textContent = TIME_PHASES[state.timePhaseIdx].name;
       document.getElementById("btnStyleCycle").textContent = AUTO_STYLES[state.styleIdx].name;
+      document.getElementById("btnWeatherCycle").textContent = WEATHER_MODES[state.weatherIdx].name;
       const ptLabel = state.thermalMode ? "🔥 THERMIQUE" : "⚡ ÉLECTRIQUE";
       document.getElementById("btnPowertrain").textContent = ptLabel;
       document.getElementById("btnMenuPowertrain").textContent = ptLabel;
@@ -937,10 +969,15 @@
     function lerpEnvironment(dt) {
       const d = DESTINATIONS[state.destIdx];
       const tp = TIME_PHASES[state.timePhaseIdx];
+      const wm = WEATHER_MODES[state.weatherIdx];
       const f = Math.min(1, dt * 1.4);
 
       const targetSky = new THREE.Color(d.skyHorizon).lerp(new THREE.Color(tp.sky), 0.45);
       const targetFog = new THREE.Color(d.fog).lerp(new THREE.Color(tp.fog), 0.45);
+      if (state.weatherIdx === 1) {
+        targetSky.lerp(new THREE.Color(0x28384a), 0.35);
+        targetFog.lerp(new THREE.Color(0x1b2736), 0.45);
+      }
 
       curColors.sky.lerp(targetSky, f);
       curColors.fog.lerp(targetFog, f);
@@ -953,7 +990,9 @@
 
       scene.background.copy(curColors.sky);
       scene.fog.color.copy(curColors.fog);
+      scene.fog.density = THREE.MathUtils.lerp(scene.fog.density, 0.0085 * wm.fogMult, f);
       roadMat.color.copy(curColors.road);
+      roadMat.roughness = THREE.MathUtils.lerp(roadMat.roughness, state.weatherIdx === 1 ? 0.16 : 0.42, f);
       groundMat.color.copy(curColors.ground);
       hillMat.color.copy(curColors.hill);
       gateMat.color.copy(curColors.neon);
@@ -962,8 +1001,10 @@
       particleMat.color.copy(curColors.particle);
 
       const beamBoost = state.highBeam ? 0.35 : 0;
-      ambientLight.intensity = THREE.MathUtils.lerp(ambientLight.intensity, tp.ambInt + beamBoost * 0.4, f);
-      dirLight.intensity = THREE.MathUtils.lerp(dirLight.intensity, tp.dirInt + beamBoost, f);
+      const rainDim = state.weatherIdx === 1 ? -0.15 : 0;
+      ambientLight.intensity = THREE.MathUtils.lerp(ambientLight.intensity, tp.ambInt + beamBoost * 0.4 + rainDim, f);
+      dirLight.intensity = THREE.MathUtils.lerp(dirLight.intensity, tp.dirInt + beamBoost + rainDim, f);
+      rainPoints.visible = state.weatherIdx === 1;
     }
 
     function resize() {
@@ -1098,6 +1139,8 @@
       const style = AUTO_STYLES[state.styleIdx];
       const distCfg = DIST_LEVELS[state.distLvlIdx];
       const dest = DESTINATIONS[state.destIdx];
+      const wm = WEATHER_MODES[state.weatherIdx];
+      const effectiveGrip = dest.grip * wm.gripMult;
       state.emergencyBrake = false;
 
       if (state.autoBlinker && !state.hazardOn) {
@@ -1161,7 +1204,7 @@
       }
 
       const curLane = LANES.reduce((b, lx, i) => Math.abs(lx - state.x) < Math.abs(LANES[b] - state.x) ? i : b, 0);
-      let targetSpd = Math.min(mode.maxSpeed, style.targetSpd);
+      let targetSpd = Math.min(mode.maxSpeed, style.targetSpd * (state.weatherIdx === 1 ? 0.88 : 1.0));
       let wantGas = false, wantBrake = false;
 
       let racerTailgating = false;
@@ -1191,7 +1234,7 @@
             : `CLIGNO ${best.dir < 0 ? "◀" : "▶"} • DÉPASSEMENT`;
           state.apColor = "#00ff9d";
         } else {
-          const desiredGap = distCfg.followDist / Math.max(0.65, dest.grip);
+          const desiredGap = distCfg.followDist / Math.max(0.55, effectiveGrip);
           if (gap > desiredGap + 3) targetSpd = Math.min(targetSpd, lead.speed + 10);
           else if (gap < desiredGap - 2) targetSpd = Math.max(0, lead.speed - 14);
           else targetSpd = Math.min(targetSpd, lead.speed);
@@ -1215,7 +1258,7 @@
         state.apColor = "#ffaa00";
       } else {
         if (lead && gap < style.lookahead * 1.25 && lead.speed < targetSpd) {
-          const desiredGap = distCfg.followDist / Math.max(0.65, dest.grip);
+          const desiredGap = distCfg.followDist / Math.max(0.55, effectiveGrip);
           if (gap < desiredGap) targetSpd = Math.min(targetSpd, Math.max(0, lead.speed - 10));
           else targetSpd = Math.min(targetSpd, lead.speed);
         }
@@ -1223,7 +1266,8 @@
         state.apColor = style.chillOnlySlow ? "#38bdf8" : "#00e5ff";
       }
 
-      const minSafeGap = (distCfg.followDist * 0.6) / Math.max(0.65, dest.grip);
+      const speedMargin = (state.speed / 120) * 5;
+      const minSafeGap = ((distCfg.followDist * 0.6) + speedMargin) / Math.max(0.55, effectiveGrip);
       if (lead && gap < minSafeGap) {
         wantBrake = true; wantGas = false; state.emergencyBrake = true;
         state.apReason = "IA: FREINAGE URGENCE"; state.apColor = "#ff2a55";
@@ -1303,6 +1347,8 @@
 
       const mode = MODES[state.modeIdx];
       const dest = DESTINATIONS[state.destIdx];
+      const wm = WEATHER_MODES[state.weatherIdx];
+      const effectiveGrip = dest.grip * wm.gripMult;
       const ctrl = updateAutopilot();
       updateBlindSpots();
 
@@ -1319,19 +1365,21 @@
 
       const hasPower = state.engineOn && (state.thermalMode || state.battery > 0);
       const boostActive = state.inputBoost && (state.thermalMode || state.battery > 2) && hasPower && !state.parkBrake;
+      const prevSpeed = state.speed;
 
       if (hasPower && !state.charging && !state.parkBrake) {
         const maxGear = GEAR_RATIOS[state.gear] || mode.maxSpeed;
         const maxSpd = boostActive ? maxGear + 65 : Math.min(mode.maxSpeed, maxGear);
         if (ctrl.gas) {
           const isAccelerating = state.speed < maxSpd - 3;
-          state.speed = Math.min(maxSpd, state.speed + (boostActive ? 58 : 38) * mode.accel * dest.grip * dt);
+          state.speed = Math.min(maxSpd, state.speed + (boostActive ? 58 : 38) * mode.accel * effectiveGrip * dt);
           if (!state.thermalMode) {
             const drain = boostActive ? 4.8 : (isAccelerating ? mode.accelDrain : mode.cruiseDrain);
             state.battery = Math.max(0, state.battery - drain * dt);
           }
         } else if (ctrl.brake) {
-          state.speed = Math.max(0, state.speed - (state.emergencyBrake ? 130 : 95) * dest.grip * dt);
+          const brakeForce = (state.emergencyBrake ? 130 : 95) * effectiveGrip * wm.brakeMult;
+          state.speed = Math.max(0, state.speed - brakeForce * dt);
           if (!state.thermalMode) state.battery = Math.min(100, state.battery + 6.5 * dt);
         } else {
           state.speed = Math.max(0, state.speed - (12 + state.speed * 0.06) * dt);
@@ -1358,6 +1406,22 @@
         state.speed = Math.max(0, state.speed - (state.parkBrake ? 110 : 32) * dt);
         state.temp = Math.max(28, state.temp - 4 * dt);
         state.prevGas = false;
+      }
+
+      const accelDelta = (state.speed - prevSpeed) / Math.max(0.01, dt);
+      const targetPitchCam = THREE.MathUtils.clamp(-accelDelta * 0.00045, -0.022, 0.022);
+      state.pitchCam = THREE.MathUtils.lerp(state.pitchCam, targetPitchCam, 0.14);
+
+      if (state.engineOn && !state.charging) {
+        const gBase = GEAR_RATIOS[Math.max(1, state.gear - 1)] || 0;
+        const gTop = GEAR_RATIOS[state.gear] || 100;
+        const gRatio = Math.max(0, Math.min(1, (state.speed - gBase) / Math.max(25, gTop - gBase)));
+        const idleRpm = state.thermalMode ? 1050 : 650;
+        const throttleBump = ctrl.gas ? 950 : 0;
+        const targetRpm = idleRpm + gRatio * 5600 + throttleBump;
+        state.rpm = Math.min(7600, THREE.MathUtils.lerp(state.rpm, targetRpm, 0.18));
+      } else {
+        state.rpm = THREE.MathUtils.lerp(state.rpm, 0, 0.15);
       }
 
       if (!state.thermalMode && state.battery < 50 && !state.lowBattAlertShown) {
@@ -1399,7 +1463,7 @@
         const maxX = stationGroup.visible && state.x > 7.2 ? 13.0 : (state.exitVisible && state.exitZ > -26 && state.exitZ < 14 ? 11.5 : 7.1);
         const minX = state.exitVisible && state.exitZ > -26 && state.exitZ < 14 ? -11.5 : -7.1;
         const steerRate = state.autoNav ? 4.8 : 7.0;
-        const nextVx = THREE.MathUtils.lerp(state.vx, ctrl.steer * (steerRate + state.speed * 0.018) + (state.autoNav ? 0 : wind), state.autoNav ? 0.065 : 0.09 * dest.grip);
+        const nextVx = THREE.MathUtils.lerp(state.vx, ctrl.steer * (steerRate + state.speed * 0.018) + (state.autoNav ? 0 : wind), state.autoNav ? 0.065 : 0.09 * effectiveGrip);
         const candidateX = Math.max(minX, Math.min(maxX, state.x + nextVx * dt));
         let lateralBlocked = false;
         for (const c of cars) {
@@ -1416,11 +1480,14 @@
       state.slipstreamShake = Math.max(0, state.slipstreamShake - dt * 2.8);
       state.backfireFlash = Math.max(0, state.backfireFlash - dt * 4.2);
 
+      const flashEl = document.getElementById("exhaustFlashOverlay");
       if (state.backfireFlash > 0.05) {
+        flashEl.style.opacity = String(Math.min(0.85, state.backfireFlash * 0.75));
         dashLedMat.color.setHex(0xffaa00);
         document.getElementById("ledStrip").style.background = "#ff2a55";
         document.getElementById("ledStrip").style.boxShadow = "0 0 24px #ff2a55, 0 0 48px #ffaa00";
       } else {
+        flashEl.style.opacity = "0";
         const baseCol = state.thermalMode ? "#ff2a55" : MODES[state.modeIdx].color;
         dashLedMat.color.set(baseCol);
         document.getElementById("ledStrip").style.background = baseCol;
@@ -1536,6 +1603,20 @@
       }
       particleGeo.attributes.position.needsUpdate = true;
 
+      if (rainPoints.visible) {
+        const rArr = rainGeo.attributes.position.array;
+        for (let i = 0; i < rainCount; i++) {
+          rArr[i * 3 + 1] -= (28 + state.speed * 0.08) * dt;
+          rArr[i * 3 + 2] += moveZ * 1.15;
+          if (rArr[i * 3 + 1] < 0 || rArr[i * 3 + 2] > 6) {
+            rArr[i * 3] = state.x + (Math.random() - 0.5) * 28;
+            rArr[i * 3 + 1] = 10 + Math.random() * 6;
+            rArr[i * 3 + 2] = -25 - Math.random() * 65;
+          }
+        }
+        rainGeo.attributes.position.needsUpdate = true;
+      }
+
       const showPath = (state.autoNav || state.autoParkActive) && hasPower;
       pathMat.color.setHex(state.emergencyBrake ? 0xff2a55 : (state.charging ? 0x00ff9d : 0x00e5ff));
       const goalX = state.autoParkActive ? STATION_X : LANES[state.targetLane];
@@ -1549,6 +1630,7 @@
       const shakeY = state.slipstreamShake > 0 ? Math.sin(state.time * 62) * state.slipstreamShake : 0;
       camera.position.set(state.x, 1.55 + shakeY, 0);
       camera.rotation.z = state.roll;
+      camera.rotation.x = state.pitchCam;
       camera.rotation.y = -state.rampActiveDir * 0.16;
       camera.fov = THREE.MathUtils.lerp(camera.fov, 70 + (state.speed / 340) * 18, 0.08);
       camera.updateProjectionMatrix();
@@ -1579,7 +1661,8 @@
           inverterOsc.frequency.value = 340 + (state.speed / 340) * 620 * mode.pitch;
         }
 
-        windGain.gain.value = state.speed > 95 ? Math.min(0.16, (state.speed - 95) / 1300) : 0;
+        const rainWindBoost = state.weatherIdx === 1 ? 0.04 : 0;
+        windGain.gain.value = state.speed > 95 ? Math.min(0.18, (state.speed - 95) / 1300 + rainWindBoost) : rainWindBoost;
         if (!state.thermalMode && state.charging) {
           chargeGain.gain.value = 0.055;
           const baseF = 210 + (state.battery / 100) * 280;
@@ -1589,6 +1672,7 @@
       }
 
       document.getElementById("speedVal").textContent = Math.round(state.speed);
+      document.getElementById("rpmVal").textContent = `${Math.round(state.rpm)} RPM`;
       document.getElementById("passCount").textContent = `${state.overtakes} DÉP.`;
       document.getElementById("gearVal").textContent = state.parkBrake ? "P" : (hasPower ? state.gear : "N");
       document.getElementById("battVal").textContent = state.thermalMode ? "ESSENCE" : (Math.round(state.battery) + "%");
@@ -1636,6 +1720,12 @@
     });
     document.getElementById("btnPowertrain").addEventListener("click", () => { togglePowertrain(); syncTheme(); });
     document.getElementById("btnMenuPowertrain").addEventListener("click", () => { togglePowertrain(); syncTheme(); });
+    document.getElementById("btnWeatherCycle").addEventListener("click", () => {
+      state.weatherIdx = (state.weatherIdx + 1) % WEATHER_MODES.length;
+      applyEnvLabels();
+      showBanner("MÉTÉO : " + WEATHER_MODES[state.weatherIdx].name, "ok");
+      buzz(15);
+    });
     document.getElementById("btnPopNow").addEventListener("click", () => {
       initAudio();
       if (!state.thermalMode) { state.thermalMode = true; applyEnvLabels(); syncTheme(); }
